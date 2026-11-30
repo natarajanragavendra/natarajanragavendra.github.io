@@ -102,6 +102,8 @@
     var scopes = { family: emptyScope('family', 'Family') };
     people.forEach(function (p) { scopes[p.id] = emptyScope(p.id, p.name); });
     var pos = {};   // person|instrument -> position
+    /* EPF accounts whose ledger starts part-way (xirr: false): their entries are kept, but left out of returns until the history is complete. */
+    var noXirr = {}; (data.accounts || []).forEach(function (a) { if (a.ledgerInstrument && a.xirr === false) noXirr[a.person + '|' + a.ledgerInstrument] = true; });
 
     (data.transactions || []).forEach(function (tx) {
       var date = tx[0], person = tx[1], id = tx[2], type = tx[3], units = +tx[4] || 0, amount = +tx[6] || 0;
@@ -114,10 +116,11 @@
       var t = parseDate(date), fl = { t: t, a: amount }, year = date.slice(0, 4);
       p.flows.push(fl);
       [scopes[person], scopes.family].forEach(function (s) {
+        s.byYear[year] = (s.byYear[year] || 0) - amount;
+        if (noXirr[key]) return;
         s.flows.all.push(fl);
         (s.flows[i.class] || (s.flows[i.class] = [])).push(fl);
         if (i.bucket) (s.bucketFlows[i.bucket] || (s.bucketFlows[i.bucket] = [])).push(fl);
-        s.byYear[year] = (s.byYear[year] || 0) - amount;
       });
     });
 
@@ -169,7 +172,7 @@
     /* EPF and PPF accounts. */
     (data.accounts || []).forEach(function (a) {
       var v = accountValue(a, today), s = scopes[a.person]; if (!s) return;
-      var hasLedger = !!(a.ledgerInstrument && pos[a.person + '|' + a.ledgerInstrument]);
+      var hasLedger = !!(a.ledgerInstrument && a.xirr !== false && pos[a.person + '|' + a.ledgerInstrument]);
       var row = Object.assign({}, a, v, { inXirr: hasLedger });
       s.accounts.push(row); scopes.family.accounts.push(row);
     });
