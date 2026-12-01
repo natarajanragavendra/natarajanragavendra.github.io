@@ -14,7 +14,8 @@
   function hero() {
     var pf = S.pf, nw = pf.netWorth, target = S.target, F = pf.scopes.family, P = S.data.settings.projection;
     var share = target > 0 ? nw / target : 0;
-    var years = Math.min(30, Math.max(1, Math.round(+P.years || 4)));
+    var years = Math.min(30, Math.max(1, Math.round(+P.years || 5)));
+    var yearsBack = Math.min(10, Math.max(1, Math.round(P.yearsBack == null ? 5 : +P.yearsBack || 1)));
     /* RSUs: the vests listed in Settings, then a flat yearly amount each August after the last of them. */
     var futureRsu = P.futureRsu == null ? 3000000 : Math.max(0, +P.futureRsu || 0);
     var lastVest = pf.vests.reduce(function (y, x) { return Math.max(y, +x.date.slice(0, 4)); }, 0);
@@ -48,12 +49,19 @@
       h += '<div class="inline-form">' + App.field('Return a year', 'settings.projection.returnRate', { type: 'pct', rerender: 1 }) +
         App.field('Target grows a year', 'settings.projection.targetGrowth', { type: 'pct', rerender: 1 }) +
         App.field('Step-up each April', 'settings.projection.stepUp', { type: 'pct', rerender: 1, value: +P.stepUp || 0 }) +
-        App.field('Years to show', 'settings.projection.years', { type: 'int', rerender: 1, value: years }) +
+        App.field('Years back', 'settings.projection.yearsBack', { type: 'int', rerender: 1, value: yearsBack }) +
+        App.field('Years ahead', 'settings.projection.years', { type: 'int', rerender: 1, value: years }) +
         (P.includeVests ? App.field('RSUs a year from ' + rsuFrom, 'settings.projection.futureRsu', { money: 1, rerender: 1, value: futureRsu }) : '') +
         App.field('Add RSU vests', 'settings.projection.includeVests', { type: 'bool', rerender: 1 }) + '</div>' +
-        '<div class="legend"><span><i class="swatch c-3"></i>Net worth</span><span><i class="swatch c-none"></i>Target (dashed)</span></div><div class="chart" id="proj-chart"></div>';
-      var end = pr.end;
-      h += '<p class="dim">' + e(assume) + '. By ' + App.month(end.year, end.month) + ': ' + cr(end.value) + ', ' + pct(end.value / end.target, 0) + ' of the target then.</p>';
+        '<div class="legend"><span><i class="ln ln-a"></i>Net worth</span><span><i class="ln ln-p"></i>Projected</span><span><i class="ln ln-b"></i>Target</span></div><div class="chart" id="proj-chart"></div>';
+      /* The past: month-end values from the ledger, against the target as it was (today's, shrunk by the same yearly growth) */
+      var hist = window.Portfolio.history(S.data, S.prices || {}, pf.today, yearsBack * 12), g = +P.targetGrowth || 0;
+      hist.forEach(function (x, k) { x.target = target / Math.pow(1 + g, (hist.length - k) / 12); });
+      S.history = hist;
+      var first = hist[0], end = pr.end;
+      h += '<p class="dim">' + App.month(first.year, first.month) + ': ' + cr(first.value) + ', ' + pct(first.value / first.target, 0) + ' of the target then. ' +
+        'By ' + App.month(end.year, end.month) + ': ' + cr(end.value) + ', ' + pct(end.value / end.target, 0) + ' of the target then.</p>' +
+        '<p class="dim">Ahead: ' + e(assume) + '. Past months: funds at NAVs estimated from the ledger’s prices (shares at month-end closes), EPF and PPF worked back from today’s balances, other assets at today’s value.</p>';
     }
     return h + '</section>';
   }
@@ -233,18 +241,21 @@
       allocation(s, sid) + monthly(sid) + vests() + glide() + ledger(sid);
   };
   App.afterPortfolio = function (root) {
-    var pc = root.querySelector('#proj-chart'), pr = S.projection;
+    var pc = root.querySelector('#proj-chart'), pr = S.projection, hist = S.history || [];
     if (pc && pr) {
-      var step = Math.max(1, Math.ceil((pr.path.length - 1) / 120)), mi = -1, pts = [];
-      pr.path.forEach(function (p, i) {
-        if (i % step && i !== pr.path.length - 1) return;
-        pts.push({ label: App.month(p.year, p.month), a: p.value, b: p.target });
-      });
-      if (pr.crossIndex) mi = Math.min(pts.length - 1, Math.round(pr.crossIndex / step));
-      var monthsPerLabel = 12 * Math.max(1, Math.ceil((pr.path.length - 1) / 72));
-      App.lineChart(pc, { title: 'Net worth against the growing target', points: pts, names: ['Net worth', 'Target'], fmt: function (v) { return cr(v, 1); },
-        height: 240, labelEvery: Math.max(1, Math.round(monthsPerLabel / step)),
-        marker: mi > 0 ? { i: mi, label: 'Crosses ' + App.month(pr.year, pr.month) } : null });
+      /* Months: the past (actual), today, then the projection; thinned evenly either side of today */
+      var all = hist.map(function (x) { return { label: App.month(x.year, x.month), a: x.value, b: x.target }; });
+      var now = pr.path[0], ti = all.length;
+      all.push({ label: App.month(now.year, now.month), a: now.value, p: now.value, b: now.target });
+      pr.path.slice(1).forEach(function (x) { all.push({ label: App.month(x.year, x.month), p: x.value, b: x.target }); });
+      var step = Math.max(1, Math.ceil((all.length - 1) / 120)), pts = [], at = {};
+      all.forEach(function (x, i) { if ((i - ti) % step === 0 || i === 0 || i === all.length - 1) { at[i] = pts.length; pts.push(x); } });
+      var monthsPerLabel = 12 * Math.max(1, Math.ceil((all.length - 1) / 72));
+      var markers = [{ i: at[ti], label: 'Today' }];
+      if (pr.crossIndex) { var ci = ti + Math.round(pr.crossIndex / step) * step; if (at[ci] != null) markers.push({ i: at[ci], label: 'Crosses ' + App.month(pr.year, pr.month), dot: 'p' }); }
+      App.lineChart(pc, { title: 'Net worth against the target: the past, and the path ahead', points: pts, fmt: function (v) { return cr(v, 1); },
+        series: [{ k: 'b', name: 'Target', cls: 'l-b', sw: 'c-none' }, { k: 'a', name: 'Net worth', cls: 'l-a', sw: 'c-3' }, { k: 'p', name: 'Projected', cls: 'l-p', sw: 'c-3' }],
+        height: 260, labelEvery: Math.max(1, Math.round(monthsPerLabel / step)), labelFrom: at[ti], markers: markers });
     }
   };
 
