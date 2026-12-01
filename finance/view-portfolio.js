@@ -96,7 +96,8 @@
       '<td class="n xirr">' + (it.xirr != null ? xirrText(it.xirr) : '') + '</td><td class="n nav">' + (it.nav ? navText(it) : '') + '</td></tr>';
   }
   function table(rows, head) {
-    return '<table class="mixt">' + (head ? '<thead><tr><th></th><th class="n">Value</th><th class="n">Weight</th><th class="n">Target</th><th class="n xirr" title="Return a year on all money in and out">XIRR</th><th class="n nav"></th></tr></thead>' : '') +
+    /* head: true for the class table (no NAV), 'nav' for the fund tables */
+    return '<table class="mixt">' + (head ? '<thead><tr><th></th><th class="n">Value</th><th class="n">Weight</th><th class="n">Target</th><th class="n xirr" title="Return a year on all money in and out">XIRR</th><th class="n nav">' + (head === 'nav' ? 'NAV' : '') + '</th></tr></thead>' : '') +
       '<tbody>' + rows.map(row).join('') + '</tbody></table>';
   }
 
@@ -140,13 +141,13 @@
         rows.push({ sub: true, name: short(x.name) + (x.price ? '' : ' (no price)'), value: x.value, now: v > 0 ? x.value / v : 0, target: fundTarget(sid, x.id, b.id), nav: x.price, usd: x.native, xirr: fundXirr(x) });
       });
     });
-    if (rows.length) h += sectionHead('Equity', s.xirr.equity != null ? 'XIRR ' + pct(s.xirr.equity) : '', '', pricesAsOf(s, 'equity')) + table(rows);
+    if (rows.length) h += sectionHead('Equity', s.xirr.equity != null ? 'XIRR ' + pct(s.xirr.equity) : '', '', pricesAsOf(s, 'equity')) + table(rows, 'nav');
 
     /* Debt: each fund */
     var debt = s.classes.debt, dfunds = s.holdings.filter(function (x) { return x.class === 'debt'; });
     if (dfunds.length) h += sectionHead('Debt', s.xirr.debt != null ? 'XIRR ' + pct(s.xirr.debt) : '', '', pricesAsOf(s, 'debt')) + table(dfunds.map(function (x) {
       return { name: short(x.name) + (x.price ? '' : ' (no price)'), value: x.value, now: debt > 0 ? x.value / debt : 0, target: fundTarget(sid, x.id, x.bucket), nav: x.price, usd: x.native, xirr: fundXirr(x) };
-    }));
+    }), 'nav');
 
     /* EPF/PPF: each account, with its passbook update */
     var epf = s.classes.epf;
