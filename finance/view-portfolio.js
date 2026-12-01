@@ -96,7 +96,7 @@
       '<td class="n xirr">' + (it.xirr != null ? xirrText(it.xirr) : '') + '</td><td class="n nav">' + (it.nav ? navText(it) : '') + '</td></tr>';
   }
   function table(rows, head) {
-    return '<table class="mixt">' + (head ? '<thead><tr><th></th><th class="n">Value</th><th class="n">Weight</th><th class="n">Target</th><th class="n xirr" title="Return a year on all money in and out of this fund">XIRR</th><th class="n nav">NAV</th></tr></thead>' : '') +
+    return '<table class="mixt">' + (head ? '<thead><tr><th></th><th class="n">Value</th><th class="n">Weight</th><th class="n">Target</th><th class="n xirr" title="Return a year on all money in and out">XIRR</th><th class="n nav"></th></tr></thead>' : '') +
       '<tbody>' + rows.map(row).join('') + '</tbody></table>';
   }
 
@@ -125,11 +125,10 @@
   var COMBINED_XIRR = { nifty: true };
   function allocation(s, sid) {
     var t = (S.data.targets[sid] || {}), tc = t.classes || {}, te = t.equity || {}, tot = s.total, eq = s.classes.equity;
-    /* The heading carries the return of everything in this view; the price date sits on the right. */
-    var h = '<section class="block"><header><h2>Portfolio</h2>' + (s.xirr.all != null ? '<span class="pf-xirr" title="Return a year on all money in and out, funds since sold included">XIRR ' + pct(s.xirr.all) + '</span>' : '') +
-      '<span class="right"><span class="sub">' + (S.pf.latestPrice ? 'Prices of ' + App.date(S.pf.latestPrice) : '') + '</span></span></header>';
+    /* The heading carries the return of everything in this view; each class row, the return of that class. */
+    var h = '<section class="block"><header><h2>Portfolio</h2>' + (s.xirr.all != null ? '<span class="pf-xirr" title="Return a year on all money in and out, funds since sold included">XIRR ' + pct(s.xirr.all) + '</span>' : '') + '</header>';
     h += table(['equity', 'debt', 'epf'].map(function (c) {
-      return { name: CLASS[c].name, cls: 'c-' + CLASS[c].n, value: s.classes[c], now: tot > 0 ? s.classes[c] / tot : 0, target: tc[c] != null ? tc[c] : null };
+      return { name: CLASS[c].name, cls: 'c-' + CLASS[c].n, value: s.classes[c], now: tot > 0 ? s.classes[c] / tot : 0, target: tc[c] != null ? tc[c] : null, xirr: s.xirr[c] != null ? s.xirr[c] : null };
     }).concat(s.cash > 0 ? [{ cash: true, name: 'Cash', value: s.cash }] : [], [{ total: true, name: 'Total', value: tot + s.cash }]), true);
 
     /* Equity: buckets, and the funds inside any bucket that holds more than one */
@@ -141,11 +140,11 @@
         rows.push({ sub: true, name: short(x.name) + (x.price ? '' : ' (no price)'), value: x.value, now: v > 0 ? x.value / v : 0, target: fundTarget(sid, x.id, b.id), nav: x.price, usd: x.native, xirr: fundXirr(x) });
       });
     });
-    if (rows.length) h += sectionHead('Equity', s.xirr.equity != null ? 'XIRR ' + pct(s.xirr.equity) : '') + table(rows);
+    if (rows.length) h += sectionHead('Equity', s.xirr.equity != null ? 'XIRR ' + pct(s.xirr.equity) : '', '', pricesAsOf(s, 'equity')) + table(rows);
 
     /* Debt: each fund */
     var debt = s.classes.debt, dfunds = s.holdings.filter(function (x) { return x.class === 'debt'; });
-    if (dfunds.length) h += sectionHead('Debt', s.xirr.debt != null ? 'XIRR ' + pct(s.xirr.debt) : '') + table(dfunds.map(function (x) {
+    if (dfunds.length) h += sectionHead('Debt', s.xirr.debt != null ? 'XIRR ' + pct(s.xirr.debt) : '', '', pricesAsOf(s, 'debt')) + table(dfunds.map(function (x) {
       return { name: short(x.name) + (x.price ? '' : ' (no price)'), value: x.value, now: debt > 0 ? x.value / debt : 0, target: fundTarget(sid, x.id, x.bucket), nav: x.price, usd: x.native, xirr: fundXirr(x) };
     }));
 
@@ -158,7 +157,15 @@
     return h + '</section>';
   }
   /* A list's heading, with the return of the whole category (all its money in and out, funds since sold included). */
-  function sectionHead(title, sub, tip) { return '<h3 class="mix-h">' + e(title) + (sub ? ' <span class="sub"' + (tip ? ' title="' + e(tip) + '"' : '') + '>' + e(sub) + '</span>' : '') + '</h3>'; }
+  function sectionHead(title, sub, tip, right) {
+    return '<h3 class="mix-h">' + e(title) + (sub ? ' <span class="sub"' + (tip ? ' title="' + e(tip) + '"' : '') + '>' + e(sub) + '</span>' : '') +
+      (right ? '<span class="asof">' + e(right) + '</span>' : '') + '</h3>';
+  }
+  /* The date of the newest price among this view's funds in one class (it sits over their NAV column). */
+  function pricesAsOf(s, cls) {
+    var d = s.holdings.filter(function (x) { return x.class === cls && x.priceDate; }).reduce(function (m, x) { return x.priceDate > m ? x.priceDate : m; }, '');
+    return d ? 'Prices as of ' + App.date(d) : '';
+  }
 
   /* A section that starts closed; its open state survives re-rendering (see App.render). */
   function fold(id, title, sub, body) {
