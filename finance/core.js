@@ -317,14 +317,12 @@
     };
     el.onmouseleave = App.tip.hide;
   };
-  /* Lines over time with end labels, markers and a crosshair.
-   * o: points [{label, <key>: value or null}], series [{k, name, cls, sw}], fmt, markers [{i, label, dot: key}] */
+  /* Two lines over time with end labels and a crosshair. o: points [{label, a, b}], names [a, b], fmt */
   App.lineChart = function (el, o) {
     /* Drawn at the width it is shown at, so the text stays readable on a phone. */
     var W = Math.max(340, Math.min(1100, Math.round(el.clientWidth || 720))), H = o.height || 220, L = 54, R = W < 500 ? 70 : 96, T = 12, B = 26, n = o.points.length, e = App.esc;
     if (n < 2) { el.innerHTML = ''; return; }
-    var ser = o.series, ok = function (v) { return v !== null && v !== undefined && isFinite(v); };
-    var max = niceMax(Math.max.apply(null, o.points.map(function (p) { return Math.max.apply(null, ser.map(function (x) { return ok(p[x.k]) ? p[x.k] : 0; })); })));
+    var max = niceMax(Math.max.apply(null, o.points.map(function (p) { return Math.max(p.a, p.b); })));
     L = Math.max(L, Math.round(o.fmt(max).length * 6.8) + 12);
     var pw = W - L - R, ph = H - T - B, X = function (i) { return L + pw * i / (n - 1); }, Y = function (v) { return T + ph - ph * v / max; };
     var svg = '', g, i, D;
@@ -332,35 +330,31 @@
       var y = Y(max * g / D);
       svg += '<line class="' + (g ? 'grid' : 'axis') + '" x1="' + L + '" x2="' + (L + pw) + '" y1="' + y + '" y2="' + y + '"/><text x="' + (L - 8) + '" y="' + (y + 4) + '" text-anchor="end">' + e(o.fmt(max * g / D)) + '</text>';
     }
-    var every = o.labelEvery || Math.max(1, Math.ceil(n / 6)), start = o.labelFrom || 0;
+    var every = o.labelEvery || Math.max(1, Math.ceil(n / 6));
     while (every < n - 1 && pw * every / (n - 1) < 70) every *= 2;
-    for (i = start % every; i < n; i += every) svg += '<text x="' + X(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + (X(i) - L < 24 ? 'start' : 'middle') + '">' + e(o.points[i].label) + '</text>';
-    var marks = (o.markers || []).filter(function (m) { return m && m.i >= 0 && m.i < n; });
-    marks.forEach(function (mk, j) {
-      var mx = X(mk.i), right = mx + 6 + mk.label.length * 6.6 > L + pw;   // label on the left of the line when it would not fit on the right
+    for (i = 0; i < n; i += every) svg += '<text x="' + X(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + (i === 0 ? 'start' : 'middle') + '">' + e(o.points[i].label) + '</text>';
+    var mk = o.marker && o.marker.i >= 0 && o.marker.i < n ? o.marker : null;
+    if (mk) {
+      var mx = X(mk.i), right = mx > L + pw * 0.7;
       svg += '<line class="mark" x1="' + mx.toFixed(1) + '" x2="' + mx.toFixed(1) + '" y1="' + T + '" y2="' + (T + ph) + '"/>' +
-        '<text class="lbl" x="' + (mx + (right ? -6 : 6)).toFixed(1) + '" y="' + (T + 10 + j * 16) + '" text-anchor="' + (right ? 'end' : 'start') + '">' + e(mk.label) + '</text>';
+        '<text class="lbl" x="' + (mx + (right ? -6 : 6)).toFixed(1) + '" y="' + (T + 10) + '" text-anchor="' + (right ? 'end' : 'start') + '">' + e(mk.label) + '</text>';
+    }
+    ['a', 'b'].forEach(function (k, j) {
+      var d = o.points.map(function (p, i) { return (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p[k]).toFixed(1); }).join(' ');
+      svg += '<path class="line l-' + k + '" d="' + d + '" fill="none"/>';
     });
-    /* Each series is drawn over the points where it has a value */
-    ser.forEach(function (x) {
-      var d = '', pen = false;
-      o.points.forEach(function (p, i) { if (ok(p[x.k])) { d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p[x.k]).toFixed(1) + ' '; pen = true; } else pen = false; });
-      if (d) svg += '<path class="line ' + x.cls + '" d="' + d.trim() + '" fill="none"/>';
-    });
-    marks.forEach(function (mk) { if (mk.dot && ok(o.points[mk.i][mk.dot])) svg += '<circle class="dot" cx="' + X(mk.i).toFixed(1) + '" cy="' + Y(o.points[mk.i][mk.dot]).toFixed(1) + '" r="4.5"/>'; });
-    /* End labels for the series that reach the right edge, nudged apart */
-    var last = o.points[n - 1], ends = ser.filter(function (x) { return ok(last[x.k]); }).map(function (x) { return { name: x.name, y: Y(last[x.k]) }; }).sort(function (a, b) { return a.y - b.y; });
-    for (i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) { var mid = (ends[i].y + ends[i - 1].y) / 2; ends[i - 1].y = mid - 7; ends[i].y = mid + 7; }
-    ends.forEach(function (x) { svg += '<text class="lbl" x="' + (L + pw + 8) + '" y="' + (x.y + 4).toFixed(1) + '">' + e(x.name) + '</text>'; });
+    var last = o.points[n - 1], ya = Y(last.a), yb = Y(last.b);
+    if (Math.abs(ya - yb) < 14) { if (ya <= yb) { ya -= 7; yb += 7; } else { ya += 7; yb -= 7; } }
+    if (mk) svg += '<circle class="dot" cx="' + X(mk.i).toFixed(1) + '" cy="' + Y(o.points[mk.i].a).toFixed(1) + '" r="4.5"/>';
+    svg += '<text class="lbl" x="' + (L + pw + 8) + '" y="' + (ya + 4) + '">' + e(o.names[0]) + '</text><text class="lbl" x="' + (L + pw + 8) + '" y="' + (yb + 4) + '">' + e(o.names[1]) + '</text>';
     svg += '<line class="axis cross" x1="0" x2="0" y1="' + T + '" y2="' + (T + ph) + '" visibility="hidden"/><rect class="hit" x="' + L + '" y="' + T + '" width="' + pw + '" height="' + ph + '"/>';
     el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + e(o.title || 'Chart') + '">' + svg + '</svg>';
     var cross = el.querySelector('.cross'), hit = el.querySelector('.hit');
     el.onmousemove = function (ev) {
       var r = hit.getBoundingClientRect(); if (ev.clientX < r.left || ev.clientX > r.right) { App.tip.hide(); cross.setAttribute('visibility', 'hidden'); return; }
-      var k = Math.round((ev.clientX - r.left) / r.width * (n - 1)), p = o.points[k], html = '<b>' + e(p.label) + '</b>';
-      ser.forEach(function (x) { if (ok(p[x.k]) && !(x.k === 'p' && ok(p.a))) html += tipRow(x.sw || '', x.name, o.fmt(p[x.k])); });
+      var k = Math.round((ev.clientX - r.left) / r.width * (n - 1)), p = o.points[k];
       cross.setAttribute('x1', X(k)); cross.setAttribute('x2', X(k)); cross.setAttribute('visibility', 'visible');
-      App.tip.show(html, ev.clientX, ev.clientY);
+      App.tip.show('<b>' + e(p.label) + '</b>' + tipRow('c-3', o.names[0], o.fmt(p.a)) + tipRow('c-none', o.names[1], o.fmt(p.b)), ev.clientX, ev.clientY);
     };
     el.onmouseleave = function () { App.tip.hide(); cross.setAttribute('visibility', 'hidden'); };
   };
