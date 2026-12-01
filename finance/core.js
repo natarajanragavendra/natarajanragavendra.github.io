@@ -174,15 +174,27 @@
     if (!cfg || cfg.mode !== 'github') return Promise.resolve();
     App.setStatus('Loading prices…');
     return App.ghRead(cfg, cfg.pricesPath || 'prices.json').then(function (r) {
-      S.prices = JSON.parse(r.text); lsSet(LS.prices, r.text); App.recompute(); App.render(); App.setStatus('Prices reloaded');
+      S.prices = JSON.parse(r.text); lsSet(LS.prices, r.text); App.recompute(); App.render(); App.setStatus('Prices updated');
     }).catch(function (e) { App.setStatus(e.message, true); });
   };
-  /* Asks GitHub to run the price job now. Needs "Actions: read and write" on the token. */
+  /* Asks GitHub to run the price job now, then loads the new prices when it finishes. Needs "Actions: read and write" on the token. */
   App.runPriceJob = function () {
-    var cfg = S.cfg;
-    return fetch(API + '/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/actions/workflows/update-prices.yml/dispatches',
+    var cfg = S.cfg, job = API + '/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/actions/workflows/update-prices.yml';
+    var started = Date.now() - 60000;   // allow for clock differences with GitHub
+    function wait(tries) {
+      if (tries > 36) { App.setStatus('The price job is taking longer than usual. Refresh the page in a few minutes.', true); return; }
+      setTimeout(function () {
+        fetch(job + '/runs?event=workflow_dispatch&per_page=1', { headers: ghHeaders(cfg) }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+          var run = j && j.workflow_runs && j.workflow_runs[0];
+          if (!run || Date.parse(run.created_at) < started || run.status !== 'completed') return wait(tries + 1);
+          if (run.conclusion === 'success') App.reloadPrices();
+          else App.setStatus('The price job did not finish (' + run.conclusion + '). Prices are as before.', true);
+        }).catch(function () { wait(tries + 1); });
+      }, 10000);
+    }
+    return fetch(job + '/dispatches',
       { method: 'POST', headers: ghHeaders(cfg), body: JSON.stringify({ ref: cfg.branch || 'main' }) }).then(function (res) {
-      if (res.status === 204) { App.setStatus('Price job started. Reload prices in a minute or two.'); return; }
+      if (res.status === 204) { App.setStatus('Fetching prices… they load here when the job finishes, in a minute or two.'); wait(0); return; }
       App.setStatus(res.status === 403 || res.status === 404
         ? 'Could not start the price job: the token needs Actions: read and write. It still runs three times a day on its own.'
         : 'GitHub returned ' + res.status + ' when starting the price job.', true);

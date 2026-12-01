@@ -125,9 +125,9 @@
   var COMBINED_XIRR = { nifty: true };
   function allocation(s, sid) {
     var t = (S.data.targets[sid] || {}), tc = t.classes || {}, te = t.equity || {}, tot = s.total, eq = s.classes.equity;
-    /* The heading carries the return of everything in this view; the price date sits with the button that refreshes it. */
+    /* The heading carries the return of everything in this view; the price date sits on the right. */
     var h = '<section class="block"><header><h2>Portfolio</h2>' + (s.xirr.all != null ? '<span class="pf-xirr" title="Return a year on all money in and out, funds since sold included">XIRR ' + pct(s.xirr.all) + '</span>' : '') +
-      '<span class="right"><span class="sub">' + (S.pf.latestPrice ? 'Prices of ' + App.date(S.pf.latestPrice) : '') + '</span><button type="button" class="btn small quiet" data-action="reload-prices">Reload prices</button></span></header>';
+      '<span class="right"><span class="sub">' + (S.pf.latestPrice ? 'Prices of ' + App.date(S.pf.latestPrice) : '') + '</span></span></header>';
     h += table(['equity', 'debt', 'epf'].map(function (c) {
       return { name: CLASS[c].name, cls: 'c-' + CLASS[c].n, value: s.classes[c], now: tot > 0 ? s.classes[c] / tot : 0, target: tc[c] != null ? tc[c] : null };
     }).concat(s.cash > 0 ? [{ cash: true, name: 'Cash', value: s.cash }] : [], [{ total: true, name: 'Total', value: tot + s.cash }]), true);
@@ -252,5 +252,4 @@
   App.actions['toggle-proj'] = function () { S.showProj = !S.showProj; App.render(); };
   App.actions['ledger-more'] = function () { S.ledger.limit += 100; App.render(); };
   App.actions['ledger-filter'] = function (el) { S.ledger[el.dataset.key] = el.value; S.ledger.limit = 30; App.render(); };
-  App.actions['reload-prices'] = function () { App.reloadPrices(); };
 })();
