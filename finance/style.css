@@ -239,6 +239,7 @@ dialog::backdrop { background: rgba(14, 24, 28, .42); }
 .choice label:has(input:checked) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .choice label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .err { color: var(--down); font-size: 13.5px; min-height: 1.2em; }
+.warn-text { color: var(--warn); font-size: 12.5px; margin-top: 3px; }
 code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
 textarea.json { min-height: 320px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; white-space: pre; }
 

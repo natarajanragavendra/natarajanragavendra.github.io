@@ -23,6 +23,31 @@
     return S.data.transactions.reduce(function (t, x) { return x[1] === person && x[2] === id ? t + (x[3] === 'sell' ? -1 : 1) * (+x[4] || 0) : t; }, 0);
   }
   function round(v, d) { var m = Math.pow(10, d); return Math.round(v * m) / m; }
+  /* Stamp duty on mutual fund purchases, 0.005%, worked as the fund houses do: amount × 0.005 / 100.005, cut to the
+   * paisa (₹50,000 leaves ₹49,997.51 to buy units with). Not on shares or EPF. */
+  function isFund(i) { return !!i && i.class !== 'epf' && !(i.price && i.price.type === 'quote' && !i.price.scale); }
+  function stampDuty(a) { return Math.floor(a * 0.005 / 100.005 * 100 + 1e-7) / 100; }
+  function netOf(i, a) { return isFund(i) ? round(a - stampDuty(a), 2) : round(a, 2); }
+  function grossOf(i, net) {   // the amount paid that leaves `net` after stamp duty
+    if (!isFund(i)) return round(net, 2);
+    var g = round(net * 1.00005, 2);
+    for (var k = -2; k <= 2; k++) if (netOf(i, round(g + k / 100, 2)) === round(net, 2)) return round(g + k / 100, 2);
+    return g;
+  }
+  /* Units are given to as many decimals as this fund's statements use (most often 3) */
+  function unitDecimals(id) {
+    var n = {}, best = 3, most = 0;
+    S.data.transactions.forEach(function (t) { if (t[2] === id && t[3] === 'buy' && t[4] != null) { var m = String(t[4]).split('.')[1], d = m ? m.length : 0; if (d >= 2 && d <= 4) n[d] = (n[d] || 0) + 1; } });
+    Object.keys(n).forEach(function (d) { if (n[d] > most) { most = n[d]; best = +d; } });
+    return best;
+  }
+  /* The NAV for a purchase on `date`: that day's, from the recent NAVs the price job keeps; failing that, the latest. */
+  function navOn(id, date) {
+    var i = instById(id); if (!i || i.class === 'epf') return null;
+    if (i.price && i.price.type === 'amfi') { var r = ((S.prices || {}).recent || {})[i.price.isin] || {}; if (r[date] > 0) return { price: +r[date], date: date, exact: true }; }
+    var lp = window.Portfolio.priceOf(i, S.prices || {});
+    return lp ? { price: lp.price, date: lp.date, exact: lp.date === date } : null;
+  }
   function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'fund'; }
   function fundOptions(person, selected, withNew) {
     var held = [], other = [], epf = [];
@@ -163,8 +188,12 @@
     return rec;
   }
   function monthRow(r) {
-    var i = instById(r.id), lp = i && i.class !== 'epf' ? latestPrice(r.id) : null;
-    r.epf = !!(i && i.class === 'epf'); r.price = lp ? round(lp, 4) : ''; r.units = lp && r.amount ? round(r.amount / lp, 3) : ''; r.unitsManual = false;
+    var i = instById(r.id), np = navOn(r.id, M.date);
+    r.epf = !!(i && i.class === 'epf'); r.dec = unitDecimals(r.id); r.unitsManual = false;
+    r.price = np ? round(np.price, 4) : ''; r.navExact = !!(np && np.exact);
+    var dm = function (x) { return App.date(x).replace(/ \d{4}$/, ''); };   // 4 Dec
+    r.navNote = !np ? '' : np.exact ? 'NAV of ' + dm(np.date) : 'Latest NAV, ' + dm(np.date) + (np.date && np.date < M.date ? '; none yet for ' + dm(M.date) : '');
+    r.units = np && r.amount ? round(netOf(i, +r.amount) / np.price, r.dec) : '';
     var ym = M.date.slice(0, 7);
     r.done = S.data.transactions.some(function (t) { return t[0].slice(0, 7) === ym && t[1] === r.person && t[2] === r.id && t[3] === 'buy'; });
     if (r.done) r.on = false;
@@ -172,15 +201,15 @@
   }
   function monthDialog() {
     var n = M.rows.filter(function (r) { return r.on; }).length;
-    var h = head('This month’s entries') + '<div class="dlg-body"><p>Your usual purchases, priced at the latest NAV. Untick what you did not buy, correct amounts or units from the statements, then add them in one go.</p>' +
+    var h = head('This month’s entries') + '<div class="dlg-body"><p>Your usual purchases, priced at the NAV of the date below, with units worked out after the 0.005% stamp duty, as your statements show them. Untick what you did not buy, check against the statements, then add them in one go.</p>' +
       '<div class="fields"><label class="field"><span>Date for all of them</span><input type="date" data-m="date" value="' + e(M.date) + '"></label></div>' +
-      '<div class="scroll"><table class="edit"><thead><tr><th></th><th>Whose</th><th>Fund</th><th>Amount</th><th>Price</th><th>Units</th><th></th></tr></thead><tbody>';
+      '<div class="scroll"><table class="edit"><thead><tr><th></th><th>Whose</th><th>Fund</th><th>Amount paid</th><th>NAV</th><th>Units</th><th></th></tr></thead><tbody>';
     M.rows.forEach(function (r, k) {
       h += '<tr><td><input type="checkbox" data-m="on" data-k="' + k + '"' + (r.on ? ' checked' : '') + ' aria-label="Include"></td>' +
         '<td><select class="who" data-m="person" data-k="' + k + '">' + S.data.people.map(function (p) { return '<option value="' + e(p.id) + '"' + (r.person === p.id ? ' selected' : '') + '>' + e(p.name) + '</option>'; }).join('') + '</select></td>' +
         '<td><select data-m="id" data-k="' + k + '">' + fundOptions(r.person, r.id, false) + '</select>' + (r.done ? '<div class="dim">Already entered this month</div>' : '') + '</td>' +
         '<td><input class="w-amt" type="number" step="any" data-m="amount" data-k="' + k + '" value="' + e(r.amount) + '"></td>' +
-        '<td>' + (r.epf ? '' : '<input class="w-amt" type="number" step="any" data-m="price" data-k="' + k + '" value="' + e(r.price) + '">') + '</td>' +
+        '<td>' + (r.epf ? '' : '<input class="w-amt" type="number" step="any" data-m="price" data-k="' + k + '" value="' + e(r.price) + '">' + (r.navNote ? '<div class="' + (r.navExact ? 'dim' : 'warn-text') + '">' + e(r.navNote) + '</div>' : '')) + '</td>' +
         '<td>' + (r.epf ? '' : '<input class="w-amt" type="number" step="any" data-m="units" data-k="' + k + '" value="' + e(r.units) + '">') + '</td>' +
         '<td><button type="button" class="btn small quiet danger" data-action="month-del" data-k="' + k + '">Remove</button></td></tr>';
     });
@@ -206,10 +235,10 @@
     if (k === 'person') { r.person = v; monthRow(r); App.refreshDialog(); return; }
     if (k === 'id') { r.id = v; r.on = true; monthRow(r); App.refreshDialog(); return; }
     r[k] = v;
-    var a = +r.amount, p = +r.price, u = +r.units, row = el.closest('tr'), set = function (name, val) { r[name] = val; var x = row.querySelector('[data-m="' + name + '"]'); if (x) x.value = val; };
-    if (k === 'amount') { if (r.unitsManual && u > 0) set('price', round(a / u, 4)); else if (p > 0) set('units', a ? round(a / p, 3) : ''); }
-    if (k === 'price') { if (r.unitsManual && u > 0) set('amount', round(u * p, 2)); else if (a > 0 && p > 0) set('units', round(a / p, 3)); }
-    if (k === 'units') { r.unitsManual = v !== ''; if (u > 0 && p > 0) set('amount', round(u * p, 2)); }
+    var i = instById(r.id), a = +r.amount, p = +r.price, u = +r.units, d = r.dec || 3, row = el.closest('tr'), set = function (name, val) { r[name] = val; var x = row.querySelector('[data-m="' + name + '"]'); if (x) x.value = val; };
+    if (k === 'amount') { if (r.unitsManual && u > 0) set('price', round(netOf(i, a) / u, 4)); else if (p > 0) set('units', a ? round(netOf(i, a) / p, d) : ''); }
+    if (k === 'price') { if (r.unitsManual && u > 0) set('amount', grossOf(i, u * p)); else if (a > 0 && p > 0) set('units', round(netOf(i, a) / p, d)); }
+    if (k === 'units') { r.unitsManual = v !== ''; if (u > 0 && p > 0) set('amount', grossOf(i, u * p)); }
   }
   App.actions['month-save'] = function () {
     var err = function (m) { dlg.querySelector('#m-err').textContent = m; return false; };
@@ -219,7 +248,7 @@
       var r = rows[k], i = instById(r.id), a = +r.amount, p = +r.price, u = +r.units;
       if (!i) return err('Choose a fund on every ticked line.');
       if (r.epf) { if (!(a > 0)) return err('Enter the amount for ' + i.name + '.'); out.push([M.date, r.person, r.id, 'buy', null, null, -round(a, 2)]); }
-      else { if (!(a > 0) || !(p > 0) || !(u > 0)) return err('Enter the amount and price for ' + i.name + '.'); out.push([M.date, r.person, r.id, 'buy', u, p, -round(a, 2)]); }
+      else { if (!(a > 0) || !(p > 0) || !(u > 0)) return err('Enter the amount and NAV for ' + i.name + '.'); out.push([M.date, r.person, r.id, 'buy', u, p, -netOf(i, a)]); }   // saved after stamp duty, as on the statement
     }
     if (!out.length) return err('Tick at least one line.');
     out.forEach(addTx);
